@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en" style="background:#000">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>The Keeper</title>
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="The Keeper">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<style>
+  /* Everything black, edge to edge, so no light bar shows under the home indicator. */
+  html, body { margin: 0; height: 100%; background: #000; color: #555; overflow: hidden; }
+  body { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; font: italic 15px Georgia, serif; }
+  #msg { opacity: 0; transition: opacity 1.5s; padding: 0 24px; text-align: center; }
+</style>
+</head>
+<body>
+<div id="msg">lighting the lamp…</div>
+<script>
+/*
+  Finds the html file in this folder with the highest number in its name
+  (the_keeper_V2.html, the_keeper_V3.html, …) and opens it.
+
+  It loads that file in place instead of redirecting, so the address stays on this
+  folder. A home-screen icon then always opens the newest version and stays
+  full screen.
+
+  How it finds the files:
+   1. On GitHub Pages it asks the GitHub API for the folder listing.
+   2. If that fails (offline, rate limit, other host) it tries PREFIX1, PREFIX2, …
+      until a few numbers in a row are missing.
+   3. If that also fails it uses the last version it found, saved in this browser.
+*/
+(function () {
+  var PREFIX = 'the_keeper_V', SUFFIX = '.html';
+  var msg = document.getElementById('msg');
+  setTimeout(function () { msg.style.opacity = 1; }, 1200);
+
+  function num(name) { var m = name.match(/(\d+)(?!.*\d)/); return m ? parseInt(m[1], 10) : -1; }
+  function pickBest(names) {
+    var best = null, bn = -1;
+    names.forEach(function (n) {
+      if (!/\.html?$/i.test(n) || /^index\.html?$/i.test(n) || /^404\.html$/i.test(n)) return;
+      var k = num(n);
+      if (k > bn || (k === bn && n.indexOf(PREFIX) === 0)) { bn = k; best = n; }
+    });
+    return best;
+  }
+  function fromGitHub() {
+    var host = location.hostname;
+    if (!/\.github\.io$/i.test(host)) return Promise.reject('not github');
+    var owner = host.split('.')[0];
+    var parts = location.pathname.split('/').filter(Boolean);
+    if (parts.length && /\.html?$/i.test(parts[parts.length - 1])) parts.pop();
+    var repo, path;
+    if (parts.length) { repo = parts[0]; path = parts.slice(1).join('/'); }
+    else { repo = owner + '.github.io'; path = ''; }
+    var url = 'https://api.github.com/repos/' + owner + '/' + repo + '/contents/' + path;
+    return fetch(url, { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw r.status;
+      return r.json();
+    }).then(function (list) {
+      var best = pickBest(list.filter(function (f) { return f.type === 'file'; }).map(function (f) { return f.name; }));
+      if (!best) throw 'none';
+      return best;
+    });
+  }
+  function exists(name) {
+    return fetch(name, { method: 'HEAD', cache: 'no-store' }).then(function (r) { return r.ok; }).catch(function () { return false; });
+  }
+  function byProbing() {
+    var found = null, misses = 0, n = 1;
+    function step() {
+      if (misses >= 4 || n > 300) { if (found) return found; throw 'none'; }
+      var name = PREFIX + n + SUFFIX; n++;
+      return exists(name).then(function (ok) { if (ok) { found = name; misses = 0; } else misses++; return step(); });
+    }
+    return step();
+  }
+  function remembered() {
+    try { var n = localStorage.getItem('keeper-latest-file'); if (n) return Promise.resolve(n); } catch (e) {}
+    return Promise.reject('none');
+  }
+  function open(name) {
+    try { localStorage.setItem('keeper-latest-file', name); } catch (e) {}
+    return fetch(name, { cache: 'no-cache' }).then(function (r) {
+      if (!r.ok) throw r.status;
+      return r.text();
+    }).then(function (html) {
+      // Keep this page's icon and manifest, so "Add to Home Screen" works from the game too.
+      var keep = '<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png">';
+      html = html.replace(/<head([^>]*)>/i, '<head$1>' + keep);
+      document.open(); document.write(html); document.close();
+    }).catch(function () { location.replace(name); });
+  }
+  fromGitHub().catch(byProbing).catch(remembered).then(open).catch(function () {
+    msg.textContent = 'No game file found next to this page. Expected something like ' + PREFIX + '3' + SUFFIX + '.';
+    msg.style.opacity = 1;
+  });
+})();
+</script>
+</body>
+</html>
